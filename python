@@ -1,0 +1,141 @@
+from dotenv import load_dotenv
+load_dotenv()
+
+import streamlit as st
+
+# LangChain Imports
+from langchain_groq import ChatGroq
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_core.vectorstores import InMemoryVectorStore
+
+
+# Function : Process PDF
+@st.cache_resource
+def document_process(path):
+
+    # Load PDF
+    loader = PyPDFLoader(path)
+    docs = loader.load()
+
+    # Split into chunks
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=5000,
+        chunk_overlap=50
+    )
+
+    split_docs = splitter.split_documents(docs)
+
+    print("Total Chunks :", len(split_docs))
+
+    #vector Embedding
+    embedding = HuggingFaceEmbeddings(
+    model_name="sentence-transformers/all-MiniLM-L6-v2"
+    )
+
+    # Vector Database
+    vector_db = InMemoryVectorStore.from_documents(
+        documents=split_docs,
+        embedding=embedding
+    )
+
+    return vector_db
+
+
+# Streamlit UI
+st.set_page_config(
+    page_title="PDF Q&A ChatBot",
+    page_icon="📄"
+)
+
+st.title("📄 PDF Q&A ChatBot")
+st.markdown("Ask Questions From Your PDF")
+
+
+# Session State
+if "vector_db" not in st.session_state:
+    st.session_state.vector_db = None
+
+
+# PDF Upload
+file = st.file_uploader(
+    "Upload PDF File",
+    type="pdf"
+)
+
+
+# Process PDF
+# Process PDF
+if file is not None:
+
+    # clear old vector database
+    st.session_state.vector_db = None
+
+    # Save uploaded PDF
+    with open("uploaded_document.pdf", "wb") as f:
+        f.write(file.getvalue())
+
+    # Process PDF
+    with st.spinner("Processing PDF..."):
+
+        st.session_state.vector_db = document_process(
+            "uploaded_document.pdf"
+        )
+
+    st.success("PDF Uploaded Successfully ✅")
+
+
+# User Question
+query = st.chat_input("Ask Question From PDF...")
+
+
+# Exit Condition
+if query and query.lower() in ["quit", "bye", "exit"]:
+
+    st.chat_message("ai").markdown("Goodbye 👋")
+
+    st.stop()
+
+
+# Q&A
+if query and st.session_state.vector_db:
+
+    # Display User Question
+    st.chat_message("user").markdown(query)
+
+    # Similarity Search
+    documents = st.session_state.vector_db.similarity_search(
+        query=query,
+        k=2
+    )
+
+    # Create Context
+    context = ""
+
+    for doc in documents:
+        context += doc.page_content + "\n\n"
+
+    # Prompt
+    prompt = f"""
+    You are a helpful AI assistant.
+
+    Answer only from the provided context.
+
+    Context:
+    {context}
+
+    Question:
+    {query}
+    """
+
+    # Groq Model
+    llm = ChatGroq(
+        model="llama-3.3-70b-versatile"
+    )
+
+    # Generate Response
+    response = llm.invoke(prompt)
+
+    # Display AI Response
+    st.chat_message("ai").markdown(response.content)
